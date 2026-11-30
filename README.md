@@ -1,39 +1,57 @@
 # Model Reliability Lab
 
-How trustworthy are term-deposit subscription predictions **before the current phone call**, when models trained on early records are evaluated on later ones? This project uses 41,188 ordered records from UCI Bank Marketing to measure ranking, probability quality, and the effect of evaluation design.
+**Good test scores don't necessarily mean reliable predictions.**
 
-## Results on the chronological holdout
+Model Reliability Lab is a reproducible machine learning evaluation project that tests how **data leakage, evaluation strategy, probability calibration, and distribution shift** affect model conclusions. Using **41,188 records** from the [UCI Bank Marketing dataset](https://archive.ics.uci.edu/dataset/222/bank%2Bmarketing), it examines a practical question: *Can we predict term-deposit subscriptions before calling a customer, and how much confidence should we place in the results?*
 
-The last 8,238 records had a **30.8% subscription rate**, up from **4.7%** in the fitting block. Scores below use raw probabilities and cutoffs selected on validation.
+**Stack:** Python 3.12 · scikit-learn · pandas · NumPy · SciPy · matplotlib · pytest · Ruff · mypy
+
+## What the experiments revealed
+
+| Finding | Observed result |
+| --- | --- |
+| **Evaluation design matters** | Logistic regression ROC-AUC: **0.700** with a random holdout vs **0.626** with a chronological holdout |
+| **Unavailable information inflates performance** | Including current-call `duration` increased logistic average precision from **0.477 to 0.606** on the chronological holdout |
+| **Better ranking isn't necessarily better F1** | Logistic regression: **0.477 AP**, **0.470 F1**; all-positive dummy: **0.308 AP**, **0.471 F1** |
+| **Calibration involves tradeoffs** | Sigmoid calibration reduced logistic log loss from **0.8225 to 0.7935**, but raised Brier score from **0.2575 to 0.2584** |
+| **The later records look different** | Subscription prevalence rose from **4.7%** in the fitting block to **30.8%** in the chronological holdout |
+
+These are **measured findings on one historical dataset**, not claims about prospective deployment performance. Different holdout compositions, including different positive-class rates, complicate direct comparisons across split strategies.
+
+### Precision, recall, and leakage
+
+![Precision–recall comparison on the chronological holdout, including the deliberately leakage-prone duration experiment](reports/reference/precision-recall.png)
+
+### Are predicted probabilities trustworthy?
+
+![Observed subscription rates compared with raw and sigmoid-calibrated predictions](reports/reference/calibration.png)
+
+[Explore the full evaluation report](reports/reference/report.md) · [Inspect the experiment metrics](reports/reference/metrics.json) · [View the distribution-shift figure](reports/reference/distribution-shift.png)
+
+## Models and results
+
+The primary experiment trains on earlier campaign records and evaluates on the **last 8,238 records**, simulating the challenge of using historical observations to predict later outcomes. The table shows chronological-holdout results using uncalibrated probabilities and validation-selected decision cutoffs.
 
 | Model | ROC-AUC | Average precision | F1 |
 | --- | ---: | ---: | ---: |
-| Dummy (training prior) | 0.500 | 0.308 | 0.471 |
-| Logistic regression | **0.626** | **0.477** | 0.470 |
+| Dummy baseline (training prior) | 0.500 | 0.308 | **0.471** |
+| **Logistic regression** | **0.626** | **0.477** | 0.470 |
 | Histogram gradient boosting | 0.525 | 0.338 | 0.422 |
 
-- **Ranking and operating point.** Logistic regression gained **0.169 average precision** over the dummy (paired 95% interval **[0.151, 0.188]**). At its validation-selected cutoff, it scored 0.470 F1. The all-positive dummy scored 0.471.
-- **Leakage.** Adding current-call `duration` lifted logistic average precision to **0.606** (+0.128) on the same holdout. That measurement uses information observed during the call.
-- **Split sensitivity.** Logistic ROC-AUC was **0.700 on the random split** and **0.626 on the chronological split**. The random holdout had 11.1% positives, so each split’s dummy AP provides a different reference.
-- **Calibration.** The sigmoid lowered logistic log loss from **0.8225 to 0.7935** while Brier score rose from **0.2575 to 0.2584**. Boosting improved on both probability scores.
-- **Distribution shift.** Recorded prior-campaign outcomes appeared in **0% of fitting rows** and **40.7% of holdout rows**. This documents a feature-distribution change. Concept drift would require evidence of a change in outcomes conditional on features.
+Logistic regression improved average precision over the dummy by **0.169**, with a **paired 95% bootstrap interval of [0.151, 0.188]** from 1,000 draws. Its F1 was nevertheless marginally below the all-positive dummy's F1 at the selected threshold—an example of why a single metric can be misleading.
 
-![Precision-recall curves on the chronological holdout, with a dashed curve for the duration leakage comparison](reports/reference/precision-recall.png)
+## How the evaluation works
 
-![Raw and sigmoid-calibrated probabilities against observed subscription rates](reports/reference/calibration.png)
+1. **Leakage-aware features.** An explicit allowlist excludes the current call's duration and campaign count, along with economic indicators whose point-in-time availability could not be verified. A separate controlled experiment deliberately adds `duration` to quantify its effect.
+2. **Two split strategies.** The primary experiment preserves chronological record order; the secondary experiment uses a seeded random permutation. Both allocate **55% fitting / 15% calibration / 10% validation / 20% test**.
+3. **Isolated model selection and calibration.** Each learned model is evaluated with two predefined settings, selected by validation average precision. Sigmoid calibration uses a separate block and frozen model predictions. Decision thresholds are chosen on validation data before final test scoring.
+4. **Uncertainty and shift.** Paired bootstrap estimates quantify uncertainty in the average-precision improvement. Descriptive Kolmogorov–Smirnov and total-variation measures compare feature distributions across earlier and later observations.
 
-[Full study report](reports/reference/report.md) · [Structured metrics](reports/reference/metrics.json) · [Distribution-shift figure](reports/reference/distribution-shift.png)
-
-## Evaluation design
-
-1. **Preserve source order.** The primary protocol uses consecutive fitting, calibration, validation, and test blocks (55% / 15% / 10% / 20%). The secondary protocol applies a seeded permutation and the same proportions.
-2. **Audit features before fitting.** An explicit allowlist keeps customer data and prior-campaign history. Current-call fields, the campaign count that includes the current call, and economic indicators without verifiable point-in-time releases are excluded. Only the controlled leakage comparison adds `duration`.
-3. **Freeze models and thresholds.** Each learned model has two predeclared settings, fitted with its preprocessing on the fitting block. Validation AP selects a setting. A dedicated calibration block fits a sigmoid on frozen predictions, and validation F1 selects cutoffs before either version is scored on test.
-4. **Measure uncertainty and shift.** The chronological test uses paired percentile bootstrap intervals with 1,000 draws and descriptive KS and total-variation distances between fitting and test features.
+An especially pronounced feature shift appeared in recorded prior-campaign outcomes: **0%** of fitting records versus **40.7%** of holdout records. This supports a conclusion of observed distribution shift, **not** a claim that concept drift has been proven.
 
 ## Reproduce the study
 
-Run these commands from the repository root with Python 3.12 and `uv` available.
+Requires **Python 3.12** and [`uv`](https://docs.astral.sh/uv/). From the repository root:
 
 ```sh
 uv sync --locked --python 3.12 --extra dev
@@ -42,17 +60,20 @@ uv run --no-sync model-lab run
 uv run --no-sync model-lab report
 ```
 
-`fetch-data` extracts the official `bank-additional-full.csv` and verifies its SHA-256 before caching it under `data/`. For a local copy of the official outer ZIP, pass `--archive /path/to/bank-marketing.zip`. The run writes `artifacts/metrics.json`, recording the dataset fingerprint, partition fingerprints, seed, model settings, thresholds, and dependency versions. The report command regenerates the Markdown and three PNGs from that JSON alone.
+The data command fetches the official `bank-additional-full.csv`, verifies its SHA-256 fingerprint, and caches it under `data/`. To use a locally obtained archive, supply `fetch-data --archive /path/to/bank-marketing.zip`.
 
-## Code and checks
+The experiment writes `artifacts/metrics.json` with dataset and partition fingerprints, model settings, random seed, thresholds, and dependency versions. The report command regenerates the Markdown report and three figures directly from the saved metrics. [Reference report](reports/reference/report.md) · [Reference metrics](reports/reference/metrics.json).
 
-| Area | Modules |
+## Code and verification
+
+| Component | Responsibilities |
 | --- | --- |
-| Data and experiment setup | `data`, `splitting`, `preprocessing`, `models` |
-| Evaluation and analysis | `metrics`, `calibration`, `bootstrap`, `drift`, `experiment` |
-| Entry point and outputs | `cli`, `reporting`, `figures` |
+| Data preparation | Loading, schema validation, splitting, preprocessing |
+| Modeling | Baselines, training, model selection, calibration |
+| Evaluation | Metrics, paired bootstrap intervals, distribution-shift diagnostics |
+| Outputs | CLI, structured metrics, figures, report generation |
 
-GitHub Actions runs Ruff, mypy, and pytest against the locked environment. Tests use synthetic records and cover caching, schema checks, leakage exclusion, split and calibration isolation, metrics, reproducibility, and report generation.
+Tests run offline on synthetic data and cover dataset handling, leakage exclusion, partition and calibration isolation, numerical metrics, reproducibility, and reporting. GitHub Actions is configured to run pytest, Ruff, and mypy with the locked environment.
 
 ```sh
 uv run --no-sync ruff check .
@@ -61,6 +82,10 @@ uv run --no-sync mypy
 uv run --no-sync pytest
 ```
 
-## Data and limitations
+The implementation agent reported **19 passing tests**, clean lint and strict typing, and **byte-identical outputs across two complete experimental runs**. GitHub-hosted CI execution should be verified after publishing.
 
-UCI documents a Portuguese bank’s campaigns from May 2008 through November 2010. The CSV exposes row order but no exact timestamps or customer IDs. This limits the study to one historical holdout and prevents identifying repeated customers for grouped evaluation. Dependence between calls can make the row bootstrap intervals too narrow. Feature eligibility assumes customer and prior-campaign records are available before scoring. [Moro, Rita, and Cortez, UCI Bank Marketing dataset (CC BY 4.0)](https://archive.ics.uci.edu/dataset/222/bank%2Bmarketing) · [Dataset DOI](https://doi.org/10.24432/C5K306).
+## Dataset and limitations
+
+The study uses historical marketing campaigns from **one Portuguese bank (May 2008–November 2010)**. The source preserves record order but does not supply exact per-record timestamps or customer identifiers. Accordingly, it cannot validate real-world deployment performance, rule out repeated customers across partitions, or provide customer-grouped evaluation. Dependence between observations may make row-bootstrap confidence intervals too narrow. Feature eligibility assumes customer details and prior-campaign history were known before the current call.
+
+**Dataset attribution:** [Moro, Rita, and Cortez — UCI Bank Marketing (CC BY 4.0)](https://archive.ics.uci.edu/dataset/222/bank%2Bmarketing) · [DOI: 10.24432/C5K306](https://doi.org/10.24432/C5K306)
