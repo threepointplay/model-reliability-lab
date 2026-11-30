@@ -1,0 +1,15 @@
+.venv/
+.tools/
+.uci-bank-marketing.zip
+.uv-windows.zip
+.uv-cache/
+.mypy_cache/
+.pytest_cache/
+.ruff_cache/
+__pycache__/
+*.py[cod]
+*.egg-info/
+build/
+dist/
+data/
+artifacts/
